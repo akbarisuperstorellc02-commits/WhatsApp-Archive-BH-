@@ -7,7 +7,7 @@ Android application for importing WhatsApp chat exports and keeping an offline a
 - Receives shared files through Android share intents, including multiple files.
 - Imports one or multiple files through Android's document picker.
 - Stores imported files in the app's private external-files directory.
-- Extracts ZIP exports into a contained folder and blocks ZIP path traversal.
+- Stores ZIP exports as intact ZIP files; never extracts them automatically. The user can extract them manually when desired.
 - Lists archived files, shows file types and sizes, and supports removing an item from the archive.
 - Displays exported plain-text chat logs and image files inside the app.
 - Opens supported audio and video files with an installed media application through a private FileProvider URI.

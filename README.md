@@ -1,18 +1,22 @@
 # WhatsApp Archive BH
 
-Android starter project for collecting WhatsApp chat exports into a local, app-managed archive.
+Android application for importing WhatsApp chat exports and keeping an offline archive on the device.
 
-## Current implementation
-- Receives shared files from Android (text exports, ZIP files, and shared media).
-- Imports a file manually through Android's document picker.
-- Copies received files into the app's private external-files directory.
-- Lists archived files in the app.
+## Implemented in version 1.1
+- Receives shared files through Android share intents, including multiple files.
+- Imports one or multiple files through Android's document picker.
+- Stores imported files in the app's private external-files directory.
+- Extracts ZIP exports into a contained folder and blocks ZIP path traversal.
+- Lists archived files and displays exported plain-text chat logs inside the app.
+- Uses Java and Kotlin JVM target 17 consistently.
 
-## Important limitation
-This version does **not** automatically enumerate or export all WhatsApp conversations. A regular Android app cannot directly read WhatsApp's private message database. Chat exports must be initiated through WhatsApp's own Export Chat feature. A later accessibility-assisted workflow needs explicit user enablement and on-device testing.
+## Important WhatsApp limitation
+A regular Android application cannot directly enumerate or read WhatsApp's private chat database. WhatsApp must create each export using its own **Export Chat** feature. This application currently imports and displays exports; it does not yet automate the sequential export of every chat. Any future accessibility-assisted workflow must be explicitly enabled by the device owner, remain visible, and be tested against the installed WhatsApp version.
+
+WhatsApp itself may limit how much chat history can be included in an export. An export should not be treated as a guaranteed complete backup unless its contents have been checked.
 
 ## Archive location
 `Android/data/com.bh.whatsapparchive/files/WhatsAppArchiveBH/Chats`
 
 ## Build
-Open in Android Studio or run the GitHub Actions workflow to build a debug APK.
+The GitHub Actions workflow builds a debug APK with `gradle assembleDebug` and uploads it as an artifact when the build succeeds.

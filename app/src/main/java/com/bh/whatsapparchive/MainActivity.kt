@@ -101,22 +101,25 @@ class MainActivity : Activity() {
         refreshArchive()
     }
 
-    private fun copyIntoArchive(uri: Uri): Boolean = try {
-        val original = displayName(uri) ?: "WhatsApp_export_${timestamp()}"
-        val safeName = sanitize(original)
-        var destination = uniqueFile(archiveDir, safeName)
-        contentResolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(destination).use { output -> input.copyTo(output) }
-        } ?: return false
+    private fun copyIntoArchive(uri: Uri): Boolean {
+        return try {
+            val original = displayName(uri) ?: "WhatsApp_export_${timestamp()}"
+            val safeName = sanitize(original)
+            val destination = uniqueFile(archiveDir, safeName)
+            val input = contentResolver.openInputStream(uri) ?: return false
+            input.use {
+                FileOutputStream(destination).use { output -> it.copyTo(output) }
+            }
 
-        if (destination.extension.equals("zip", true)) {
-            val unpackDir = File(archiveDir, destination.nameWithoutExtension + "_files").apply { mkdirs() }
-            extractZipSafely(destination, unpackDir)
+            if (destination.extension.equals("zip", true)) {
+                val unpackDir = File(archiveDir, destination.nameWithoutExtension + "_files").apply { mkdirs() }
+                extractZipSafely(destination, unpackDir)
+            }
+            true
+        } catch (e: Exception) {
+            status.text = "خطا در ذخیره فایل: ${e.localizedMessage ?: "نامشخص"}"
+            false
         }
-        true
-    } catch (e: Exception) {
-        status.text = "خطا در ذخیره فایل: ${e.localizedMessage ?: "نامشخص"}"
-        false
     }
 
     private fun extractZipSafely(zipFile: File, targetDir: File) {

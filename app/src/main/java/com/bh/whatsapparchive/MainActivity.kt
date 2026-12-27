@@ -123,10 +123,7 @@ class MainActivity : Activity() {
             input.use { source ->
                 FileOutputStream(destination).use { output -> source.copyTo(output) }
             }
-            if (destination.extension.equals("zip", true)) {
-                val unpackDir = File(archiveDir, destination.nameWithoutExtension + "_files").apply { mkdirs() }
-                extractZipSafely(destination, unpackDir)
-            }
+            // Keep ZIP archives intact. The user chooses when and where to extract them.
             true
         } catch (e: Exception) {
             status.text = "خطا در ذخیره فایل: ${e.localizedMessage ?: "نامشخص"}"

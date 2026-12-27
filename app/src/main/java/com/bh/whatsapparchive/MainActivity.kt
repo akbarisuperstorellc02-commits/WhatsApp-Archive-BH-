@@ -3,16 +3,19 @@ package com.bh.whatsapparchive
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -46,13 +49,20 @@ class MainActivity : Activity() {
         }
         page.addView(TextView(this).apply {
             text = "WhatsApp Archive BH"
-            textSize = 24f
+            textSize = 25f
             gravity = Gravity.CENTER
+            setPadding(0, 8, 0, 8)
+        })
+        page.addView(TextView(this).apply {
+            text = "آرشیو خصوصی گفتگوها و رسانه‌های WhatsApp"
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 12)
         })
         status = TextView(this).apply {
-            text = "برای آرشیو، در WhatsApp گزینه Export Chat را بزن و فایل خروجی و رسانه‌ها را با این برنامه به اشتراک بگذار."
+            text = "در WhatsApp گزینه Export Chat را انتخاب کن و خروجی را با این برنامه به اشتراک بگذار."
             textSize = 16f
-            setPadding(0, 24, 0, 20)
+            setPadding(0, 18, 0, 18)
         }
         page.addView(status)
         page.addView(Button(this).apply {
@@ -71,7 +81,7 @@ class MainActivity : Activity() {
             setOnClickListener { refreshArchive() }
         })
         page.addView(TextView(this).apply {
-            text = "برای خواندن متن گفتگو، روی فایل متنی بزن."
+            text = "برای بازکردن فایل روی آن بزن؛ برای حذف، آن را نگه‌دار."
             textSize = 13f
             setPadding(0, 18, 0, 8)
         })
@@ -95,8 +105,12 @@ class MainActivity : Activity() {
             }
         }
         if (incoming.isEmpty()) return
+        importUris(incoming)
+    }
+
+    private fun importUris(uris: List<Uri>) {
         var saved = 0
-        incoming.distinct().forEach { uri -> if (copyIntoArchive(uri)) saved++ }
+        uris.distinct().forEach { uri -> if (copyIntoArchive(uri)) saved++ }
         status.text = "$saved فایل به آرشیو داخلی برنامه افزوده شد."
         refreshArchive()
     }
@@ -104,13 +118,11 @@ class MainActivity : Activity() {
     private fun copyIntoArchive(uri: Uri): Boolean {
         return try {
             val original = displayName(uri) ?: "WhatsApp_export_${timestamp()}"
-            val safeName = sanitize(original)
-            val destination = uniqueFile(archiveDir, safeName)
+            val destination = uniqueFile(archiveDir, sanitize(original))
             val input = contentResolver.openInputStream(uri) ?: return false
-            input.use {
-                FileOutputStream(destination).use { output -> it.copyTo(output) }
+            input.use { source ->
+                FileOutputStream(destination).use { output -> source.copyTo(output) }
             }
-
             if (destination.extension.equals("zip", true)) {
                 val unpackDir = File(archiveDir, destination.nameWithoutExtension + "_files").apply { mkdirs() }
                 extractZipSafely(destination, unpackDir)
@@ -173,17 +185,14 @@ class MainActivity : Activity() {
         data.clipData?.let { clip ->
             for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri)
         }
-        var saved = 0
-        uris.distinct().forEach { if (copyIntoArchive(it)) saved++ }
-        status.text = "$saved فایل وارد آرشیو شد."
-        refreshArchive()
+        importUris(uris)
     }
 
     private fun refreshArchive() {
         if (!::archiveList.isInitialized) return
         archiveList.removeAllViews()
-        val files = archiveDir.walkTopDown().filter { it.isFile }.toList()
-            .sortedByDescending { it.lastModified() }
+        val files = archiveDir.walkTopDown().filter { it.isFile && !it.name.startsWith(".") }
+            .toList().sortedByDescending { it.lastModified() }
         archiveList.addView(TextView(this).apply {
             text = "مجموع فایل‌ها: ${files.size}"
             textSize = 18f
@@ -193,10 +202,23 @@ class MainActivity : Activity() {
             archiveList.addView(TextView(this).apply { text = "هنوز فایلی ذخیره نشده است." })
         } else files.forEach { file ->
             val item = TextView(this).apply {
-                text = "• ${file.name}\n  ${formatSize(file.length())}"
+                text = "${fileIcon(file)}  ${file.name}\n   ${formatSize(file.length())}"
                 textSize = 15f
                 setPadding(8, 14, 8, 14)
                 setOnClickListener { openArchiveItem(file) }
+                setOnLongClickListener {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("حذف از آرشیو")
+                        .setMessage("آیا این فایل از آرشیو برنامه حذف شود؟")
+                        .setNegativeButton("لغو", null)
+                        .setPositiveButton("حذف") { _, _ ->
+                            if (file.delete()) {
+                                Toast.makeText(this@MainActivity, "فایل حذف شد.", Toast.LENGTH_SHORT).show()
+                                refreshArchive()
+                            } else Toast.makeText(this@MainActivity, "حذف فایل ممکن نشد.", Toast.LENGTH_SHORT).show()
+                        }.show()
+                    true
+                }
             }
             archiveList.addView(item, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -204,31 +226,79 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun fileIcon(file: File): String = when (file.extension.lowercase(Locale.ROOT)) {
+        "jpg", "jpeg", "png", "webp", "gif" -> "🖼"
+        "mp4", "3gp", "mkv", "mov" -> "🎬"
+        "mp3", "m4a", "ogg", "opus", "wav", "aac" -> "🎵"
+        "txt", "text", "log" -> "💬"
+        "pdf" -> "📄"
+        "zip" -> "🗜"
+        else -> "📁"
+    }
+
     private fun openArchiveItem(file: File) {
-        if (file.extension.equals("txt", true) || file.extension.equals("text", true) ||
-            file.extension.equals("log", true)) {
-            try {
-                val content = file.readText(Charsets.UTF_8)
-                val body = TextView(this).apply {
-                    text = content
-                    textSize = 14f
-                    setPadding(24, 18, 24, 18)
-                }
-                AlertDialog.Builder(this)
-                    .setTitle(file.name)
-                    .setView(ScrollView(this).apply { addView(body) })
-                    .setPositiveButton("بستن", null)
-                    .show()
-            } catch (_: Exception) {
-                Toast.makeText(this, "خواندن فایل ممکن نشد.", Toast.LENGTH_SHORT).show()
-            }
-        } else {
-            AlertDialog.Builder(this)
-                .setTitle(file.name)
-                .setMessage("این فایل در آرشیو ذخیره است.\nنوع: ${file.extension.ifBlank { "نامشخص" }}\nحجم: ${formatSize(file.length())}\n\nبرای حفظ حریم خصوصی، فایل در فضای خصوصی برنامه نگهداری می‌شود.")
-                .setPositiveButton("باشه", null)
-                .show()
+        when (file.extension.lowercase(Locale.ROOT)) {
+            "txt", "text", "log" -> showTextFile(file)
+            "jpg", "jpeg", "png", "webp", "gif" -> showImageFile(file)
+            "mp4", "3gp", "mkv", "mov", "mp3", "m4a", "ogg", "opus", "wav", "aac" -> openWithOtherApp(file)
+            else -> showFileInfo(file)
         }
+    }
+
+    private fun showTextFile(file: File) {
+        try {
+            val body = TextView(this).apply {
+                text = file.readText(Charsets.UTF_8)
+                textSize = 14f
+                setTextIsSelectable(true)
+                setPadding(24, 18, 24, 18)
+            }
+            AlertDialog.Builder(this).setTitle(file.name)
+                .setView(ScrollView(this).apply { addView(body) })
+                .setPositiveButton("بستن", null).show()
+        } catch (_: Exception) {
+            Toast.makeText(this, "خواندن فایل ممکن نشد.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showImageFile(file: File) {
+        try {
+            val image = ImageView(this).apply {
+                setImageBitmap(BitmapFactory.decodeFile(file.absolutePath))
+                adjustViewBounds = true
+                setPadding(8, 8, 8, 8)
+            }
+            AlertDialog.Builder(this).setTitle(file.name)
+                .setView(ScrollView(this).apply { addView(image) })
+                .setPositiveButton("بستن", null).show()
+        } catch (_: Exception) {
+            openWithOtherApp(file)
+        }
+    }
+
+    private fun openWithOtherApp(file: File) {
+        try {
+            val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
+            val mime = when (file.extension.lowercase(Locale.ROOT)) {
+                "mp4", "3gp", "mkv", "mov" -> "video/*"
+                "mp3", "m4a", "ogg", "opus", "wav", "aac" -> "audio/*"
+                "pdf" -> "application/pdf"
+                else -> "*/*"
+            }
+            val view = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(view, "بازکردن فایل با"))
+        } catch (_: Exception) {
+            showFileInfo(file)
+        }
+    }
+
+    private fun showFileInfo(file: File) {
+        AlertDialog.Builder(this).setTitle(file.name)
+            .setMessage("نوع: ${file.extension.ifBlank { "نامشخص" }}\nحجم: ${formatSize(file.length())}\n\nاین فایل در فضای خصوصی برنامه نگهداری می‌شود.")
+            .setPositiveButton("باشه", null).show()
     }
 
     private fun timestamp() = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())

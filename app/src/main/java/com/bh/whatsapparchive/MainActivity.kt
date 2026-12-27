@@ -131,25 +131,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun extractZipSafely(zipFile: File, targetDir: File) {
-        ZipInputStream(zipFile.inputStream().buffered()).use { zip ->
-            var entry = zip.nextEntry
-            while (entry != null) {
-                val output = File(targetDir, entry.name).canonicalFile
-                val root = targetDir.canonicalFile
-                if (output.path == root.path || output.path.startsWith(root.path + File.separator)) {
-                    if (entry.isDirectory) output.mkdirs()
-                    else {
-                        output.parentFile?.mkdirs()
-                        FileOutputStream(output).use { out -> zip.copyTo(out) }
-                    }
-                }
-                zip.closeEntry()
-                entry = zip.nextEntry
-            }
-        }
-    }
-
     private fun uniqueFile(parent: File, name: String): File {
         var candidate = File(parent, name)
         if (!candidate.exists()) return candidate

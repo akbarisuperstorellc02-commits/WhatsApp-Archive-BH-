@@ -6,7 +6,8 @@ Android application for importing WhatsApp chat exports and keeping an offline a
 - Custom green-and-gold adaptive launcher icon.
 - Receives shared files through Android share intents, including multiple files.
 - Imports one or multiple files through Android's document picker.
-- Stores imported files in the app's private external-files directory.
+- Lets the user choose a destination folder with Android's Storage Access Framework and remembers that folder across app restarts; the private app folder remains the default.
+- Stores imported files in the selected folder without creating extra folders.
 - Stores ZIP exports as intact ZIP files; never extracts them automatically. The user can extract them manually when desired.
 - Lists archived files, shows file types and sizes, and supports removing an item from the archive.
 - Displays exported plain-text chat logs and image files inside the app.

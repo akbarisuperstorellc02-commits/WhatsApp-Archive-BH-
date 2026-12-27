@@ -4,6 +4,9 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -54,67 +57,182 @@ class MainActivity : Activity() {
         receiveSharedFiles(intent)
     }
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun roundedBackground(
+        colors: IntArray,
+        radius: Int = 22,
+        strokeColor: Int = Color.TRANSPARENT,
+        strokeWidth: Int = 0
+    ) = GradientDrawable(
+        GradientDrawable.Orientation.TOP_BOTTOM, colors
+    ).apply {
+        cornerRadius = dp(radius).toFloat()
+        if (strokeWidth > 0) setStroke(dp(strokeWidth), strokeColor)
+    }
+
+    private fun glassCard(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(18), dp(16), dp(18), dp(16))
+        background = roundedBackground(
+            intArrayOf(Color.argb(224, 27, 43, 51), Color.argb(210, 15, 28, 36)),
+            24, Color.argb(95, 190, 226, 218), 1
+        )
+        elevation = dp(3).toFloat()
+    }
+
+    private fun styledButton(label: String, primary: Boolean, action: () -> Unit): TextView =
+        TextView(this).apply {
+            text = label
+            textSize = 14f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            gravity = Gravity.CENTER
+            setTextColor(if (primary) Color.rgb(7, 35, 29) else Color.rgb(225, 239, 237))
+            setPadding(dp(16), dp(15), dp(16), dp(15))
+            background = if (primary) roundedBackground(
+                intArrayOf(Color.rgb(126, 232, 190), Color.rgb(72, 190, 153)), 17
+            ) else roundedBackground(
+                intArrayOf(Color.argb(145, 61, 83, 88), Color.argb(125, 37, 57, 64)),
+                17, Color.argb(90, 190, 226, 218), 1
+            )
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { action() }
+        }
+
     private fun buildUi() {
+        window.statusBarColor = Color.rgb(8, 20, 27)
+        window.navigationBarColor = Color.rgb(8, 20, 27)
+        window.decorView.systemUiVisibility = 0
+
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(28, 36, 28, 28)
+            setPadding(dp(20), dp(22), dp(20), dp(28))
+            background = roundedBackground(
+                intArrayOf(Color.rgb(8, 20, 27), Color.rgb(13, 39, 43), Color.rgb(8, 20, 27)),
+                0
+            )
         }
-        page.addView(TextView(this).apply {
-            text = "WhatsApp Archive BH"
-            textSize = 25f
+
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(0, 8, 0, 8)
+            setPadding(dp(18), dp(28), dp(18), dp(24))
+            background = roundedBackground(
+                intArrayOf(Color.rgb(29, 77, 69), Color.rgb(17, 47, 53)),
+                28, Color.argb(110, 143, 231, 202), 1
+            )
+        }
+        hero.addView(TextView(this).apply {
+            text = "✦"
+            textSize = 28f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(148, 244, 204))
         })
-        page.addView(TextView(this).apply {
-            text = "آرشیو خصوصی گفتگوها و رسانه‌های WhatsApp"
-            textSize = 15f
+        hero.addView(TextView(this).apply {
+            text = "WhatsApp Archive BH"
+            textSize = 23f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 12)
+            setTextColor(Color.WHITE)
+            setPadding(0, dp(5), 0, dp(7))
+        })
+        hero.addView(TextView(this).apply {
+            text = "آرشیو امن گفتگوها و رسانه‌های شما"
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(202, 225, 219))
+        })
+        page.addView(hero, LinearLayout.LayoutParams(-1, -2).apply {
+            bottomMargin = dp(18)
+        })
+
+        val statusCard = glassCard()
+        statusCard.addView(TextView(this).apply {
+            text = "وضعیت آرشیو"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.rgb(147, 229, 196))
         })
         status = TextView(this).apply {
             text = "در WhatsApp گزینه Export Chat را انتخاب کن و خروجی را با این برنامه به اشتراک بگذار."
-            textSize = 16f
-            setPadding(0, 18, 0, 18)
+            textSize = 14f
+            setTextColor(Color.rgb(232, 241, 239))
+            setLineSpacing(dp(4).toFloat(), 1f)
+            setPadding(0, dp(8), 0, 0)
         }
-        page.addView(status)
-        page.addView(Button(this).apply {
-            text = "انتخاب محل ذخیره گفتگوها"
-            setOnClickListener {
-                val picker = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-                startActivityForResult(picker, REQUEST_FOLDER)
+        statusCard.addView(status)
+        page.addView(statusCard, LinearLayout.LayoutParams(-1, -2).apply {
+            bottomMargin = dp(18)
+        })
+
+        val actions = glassCard()
+        actions.addView(TextView(this).apply {
+            text = "مدیریت و واردکردن فایل‌ها"
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            setPadding(0, 0, 0, dp(14))
+        })
+        actions.addView(styledButton("＋  انتخاب محل ذخیره گفتگوها", true) {
+            val picker = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            startActivityForResult(picker, REQUEST_FOLDER)
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(9) })
+        actions.addView(styledButton("⇧  وارد کردن فایل یا رسانه از گوشی", false) {
+            val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             }
+            startActivityForResult(picker, REQUEST_IMPORT)
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(9) })
+        actions.addView(styledButton("⌂  استفاده از محل پیش‌فرض برنامه", false) {
+            prefs.edit().remove(KEY_TREE_URI).apply()
+            updateDestinationLabel()
+            refreshArchive()
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(9) })
+        actions.addView(styledButton("↻  تازه‌سازی آرشیو", false) {
+            refreshArchive()
         })
-        page.addView(Button(this).apply {
-            text = "استفاده از محل پیش‌فرض برنامه"
-            setOnClickListener {
-                prefs.edit().remove(KEY_TREE_URI).apply()
-                updateDestinationLabel()
-                refreshArchive()
-            }
+        page.addView(actions, LinearLayout.LayoutParams(-1, -2).apply {
+            bottomMargin = dp(18)
         })
-        page.addView(Button(this).apply {
-            text = "وارد کردن فایل یا رسانه از گوشی"
-            setOnClickListener {
-                val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "*/*"
-                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                }
-                startActivityForResult(picker, REQUEST_IMPORT)
-            }
+
+        val filesCard = glassCard()
+        filesCard.addView(TextView(this).apply {
+            text = "گفتگوها و فایل‌های ذخیره‌شده"
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            setPadding(0, 0, 0, dp(5))
         })
-        page.addView(Button(this).apply {
-            text = "تازه‌سازی آرشیو"
-            setOnClickListener { refreshArchive() }
+        filesCard.addView(TextView(this).apply {
+            text = "برای مشاهده روی فایل بزن؛ برای حذف، انگشتت را نگه‌دار. فایل ZIP بدون استخراج نگهداری می‌شود."
+            textSize = 12f
+            setTextColor(Color.rgb(171, 194, 191))
+            setPadding(0, 0, 0, dp(12))
         })
-        page.addView(TextView(this).apply {
-            text = "برای بازکردن فایل روی آن بزن؛ برای حذف، آن را نگه‌دار. فایل ZIP بدون استخراج ذخیره می‌شود."
-            textSize = 13f
-            setPadding(0, 18, 0, 8)
+        archiveList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        filesCard.addView(archiveList)
+        page.addView(filesCard)
+
+        val footer = TextView(this).apply {
+            text = "WHATSAPP ARCHIVE BH  •  PRIVATE LOCAL ARCHIVE"
+            textSize = 10f
+            gravity = Gravity.CENTER
+            letterSpacing = 0.08f
+            setTextColor(Color.rgb(112, 151, 145))
+            setPadding(0, dp(20), 0, dp(8))
+        }
+        page.addView(footer)
+
+        setContentView(ScrollView(this).apply {
+            clipToPadding = false
+            setPadding(0, 0, 0, dp(10))
+            addView(page)
         })
-        archiveList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        page.addView(archiveList)
-        setContentView(ScrollView(this).apply { addView(page) })
     }
 
     private fun updateDestinationLabel() {
@@ -276,8 +394,14 @@ class MainActivity : Activity() {
         } else entries.forEach { entry ->
             val item = TextView(this).apply {
                 text = "${fileIcon(entry.name)}  ${entry.name}\n   ${formatSize(entry.size)}"
-                textSize = 15f
-                setPadding(8, 14, 8, 14)
+                textSize = 14f
+                setTextColor(Color.rgb(229, 241, 237))
+                setLineSpacing(dp(3).toFloat(), 1f)
+                setPadding(dp(14), dp(15), dp(14), dp(15))
+                background = roundedBackground(
+                    intArrayOf(Color.argb(150, 47, 69, 73), Color.argb(115, 27, 47, 52)),
+                    17, Color.argb(65, 174, 218, 203), 1
+                )
                 setOnClickListener { openArchiveItem(entry) }
                 setOnLongClickListener {
                     AlertDialog.Builder(this@MainActivity)

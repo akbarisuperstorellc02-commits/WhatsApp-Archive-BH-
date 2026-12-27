@@ -1,20 +1,24 @@
 package com.bh.whatsapparchive
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.view.Gravity
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.zip.ZipInputStream
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
@@ -46,24 +50,30 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         })
         status = TextView(this).apply {
-            text = "برای افزودن گفتگو، در WhatsApp گزینه Export Chat را انتخاب کن و فایل خروجی را با این برنامه به اشتراک بگذار."
+            text = "برای آرشیو، در WhatsApp گزینه Export Chat را بزن و فایل خروجی و رسانه‌ها را با این برنامه به اشتراک بگذار."
             textSize = 16f
             setPadding(0, 24, 0, 20)
         }
         page.addView(status)
         page.addView(Button(this).apply {
-            text = "وارد کردن فایل از گوشی"
+            text = "وارد کردن فایل یا رسانه از گوشی"
             setOnClickListener {
                 val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "*/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                 }
                 startActivityForResult(picker, REQUEST_IMPORT)
             }
         })
         page.addView(Button(this).apply {
-            text = "تازه‌سازی فهرست"
+            text = "تازه‌سازی آرشیو"
             setOnClickListener { refreshArchive() }
+        })
+        page.addView(TextView(this).apply {
+            text = "برای خواندن متن گفتگو، روی فایل متنی بزن."
+            textSize = 13f
+            setPadding(0, 18, 0, 8)
         })
         archiveList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         page.addView(archiveList)
@@ -86,26 +96,64 @@ class MainActivity : Activity() {
         }
         if (incoming.isEmpty()) return
         var saved = 0
-        incoming.forEach { uri -> if (copyIntoArchive(uri)) saved++ }
+        incoming.distinct().forEach { uri -> if (copyIntoArchive(uri)) saved++ }
         status.text = "$saved فایل به آرشیو داخلی برنامه افزوده شد."
         refreshArchive()
     }
 
     private fun copyIntoArchive(uri: Uri): Boolean = try {
         val original = displayName(uri) ?: "WhatsApp_export_${timestamp()}"
-        val safeName = original.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        var destination = File(archiveDir, safeName)
-        if (destination.exists()) {
-            val dot = safeName.lastIndexOf('.')
-            val renamed = if (dot > 0) safeName.substring(0, dot) + "_${timestamp()}" + safeName.substring(dot)
-                          else safeName + "_${timestamp()}"
-            destination = File(archiveDir, renamed)
-        }
+        val safeName = sanitize(original)
+        var destination = uniqueFile(archiveDir, safeName)
         contentResolver.openInputStream(uri)?.use { input ->
             FileOutputStream(destination).use { output -> input.copyTo(output) }
         } ?: return false
+
+        if (destination.extension.equals("zip", true)) {
+            val unpackDir = File(archiveDir, destination.nameWithoutExtension + "_files").apply { mkdirs() }
+            extractZipSafely(destination, unpackDir)
+        }
         true
-    } catch (_: Exception) { false }
+    } catch (e: Exception) {
+        status.text = "خطا در ذخیره فایل: ${e.localizedMessage ?: "نامشخص"}"
+        false
+    }
+
+    private fun extractZipSafely(zipFile: File, targetDir: File) {
+        ZipInputStream(zipFile.inputStream().buffered()).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                val output = File(targetDir, entry.name).canonicalFile
+                val root = targetDir.canonicalFile
+                if (output.path == root.path || output.path.startsWith(root.path + File.separator)) {
+                    if (entry.isDirectory) output.mkdirs()
+                    else {
+                        output.parentFile?.mkdirs()
+                        FileOutputStream(output).use { out -> zip.copyTo(out) }
+                    }
+                }
+                zip.closeEntry()
+                entry = zip.nextEntry
+            }
+        }
+    }
+
+    private fun uniqueFile(parent: File, name: String): File {
+        var candidate = File(parent, name)
+        if (!candidate.exists()) return candidate
+        val dot = name.lastIndexOf('.')
+        val base = if (dot > 0) name.substring(0, dot) else name
+        val ext = if (dot > 0) name.substring(dot) else ""
+        var index = 2
+        while (candidate.exists()) {
+            candidate = File(parent, "${base}_$index$ext")
+            index++
+        }
+        return candidate
+    }
+
+    private fun sanitize(name: String): String =
+        name.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(160).ifBlank { "WhatsApp_export_${timestamp()}" }
 
     private fun displayName(uri: Uri): String? = try {
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
@@ -116,30 +164,67 @@ class MainActivity : Activity() {
     @Deprecated("Kept for compatibility with the document picker result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_IMPORT && resultCode == RESULT_OK) {
-            val uri = data?.data
-            status.text = if (uri != null && copyIntoArchive(uri)) "فایل با موفقیت ذخیره شد." else "ذخیره فایل انجام نشد."
-            refreshArchive()
+        if (requestCode != REQUEST_IMPORT || resultCode != RESULT_OK || data == null) return
+        val uris = mutableListOf<Uri>()
+        data.data?.let(uris::add)
+        data.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri)
         }
+        var saved = 0
+        uris.distinct().forEach { if (copyIntoArchive(it)) saved++ }
+        status.text = "$saved فایل وارد آرشیو شد."
+        refreshArchive()
     }
 
     private fun refreshArchive() {
         if (!::archiveList.isInitialized) return
         archiveList.removeAllViews()
-        val files = archiveDir.listFiles()?.sortedByDescending { it.lastModified() }.orEmpty()
+        val files = archiveDir.walkTopDown().filter { it.isFile }.toList()
+            .sortedByDescending { it.lastModified() }
         archiveList.addView(TextView(this).apply {
-            text = "فایل‌های ذخیره‌شده: ${files.size}"
+            text = "مجموع فایل‌ها: ${files.size}"
             textSize = 18f
-            setPadding(0, 24, 0, 12)
+            setPadding(0, 20, 0, 12)
         })
         if (files.isEmpty()) {
             archiveList.addView(TextView(this).apply { text = "هنوز فایلی ذخیره نشده است." })
         } else files.forEach { file ->
-            archiveList.addView(TextView(this).apply {
+            val item = TextView(this).apply {
                 text = "• ${file.name}\n  ${formatSize(file.length())}"
                 textSize = 15f
-                setPadding(0, 10, 0, 10)
-            })
+                setPadding(8, 14, 8, 14)
+                setOnClickListener { openArchiveItem(file) }
+            }
+            archiveList.addView(item, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
+    }
+
+    private fun openArchiveItem(file: File) {
+        if (file.extension.equals("txt", true) || file.extension.equals("text", true) ||
+            file.extension.equals("log", true)) {
+            try {
+                val content = file.readText(Charsets.UTF_8)
+                val body = TextView(this).apply {
+                    text = content
+                    textSize = 14f
+                    setPadding(24, 18, 24, 18)
+                }
+                AlertDialog.Builder(this)
+                    .setTitle(file.name)
+                    .setView(ScrollView(this).apply { addView(body) })
+                    .setPositiveButton("بستن", null)
+                    .show()
+            } catch (_: Exception) {
+                Toast.makeText(this, "خواندن فایل ممکن نشد.", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            AlertDialog.Builder(this)
+                .setTitle(file.name)
+                .setMessage("این فایل در آرشیو ذخیره است.\nنوع: ${file.extension.ifBlank { "نامشخص" }}\nحجم: ${formatSize(file.length())}\n\nبرای حفظ حریم خصوصی، فایل در فضای خصوصی برنامه نگهداری می‌شود.")
+                .setPositiveButton("باشه", null)
+                .show()
         }
     }
 
@@ -149,5 +234,6 @@ class MainActivity : Activity() {
         bytes < 1024 * 1024 -> "${bytes / 1024} KB"
         else -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
     }
+
     companion object { private const val REQUEST_IMPORT = 41 }
 }

@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.ViewGroup
+import android.webkit.MimeTypeMap
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -16,22 +17,33 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import androidx.documentfile.provider.DocumentFile
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.zip.ZipInputStream
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var archiveList: LinearLayout
+    private val prefs by lazy { getSharedPreferences("archive_settings", MODE_PRIVATE) }
+    private val selectedTreeUri: Uri?
+        get() = prefs.getString(KEY_TREE_URI, null)?.let(Uri::parse)
     private val archiveDir: File
         get() = File(getExternalFilesDir(null), "WhatsAppArchiveBH/Chats").apply { mkdirs() }
+
+    private data class ArchiveEntry(
+        val name: String,
+        val size: Long,
+        val file: File? = null,
+        val document: DocumentFile? = null
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         buildUi()
+        updateDestinationLabel()
         receiveSharedFiles(intent)
         refreshArchive()
     }
@@ -66,6 +78,21 @@ class MainActivity : Activity() {
         }
         page.addView(status)
         page.addView(Button(this).apply {
+            text = "انتخاب محل ذخیره گفتگوها"
+            setOnClickListener {
+                val picker = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                startActivityForResult(picker, REQUEST_FOLDER)
+            }
+        })
+        page.addView(Button(this).apply {
+            text = "استفاده از محل پیش‌فرض برنامه"
+            setOnClickListener {
+                prefs.edit().remove(KEY_TREE_URI).apply()
+                updateDestinationLabel()
+                refreshArchive()
+            }
+        })
+        page.addView(Button(this).apply {
             text = "وارد کردن فایل یا رسانه از گوشی"
             setOnClickListener {
                 val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -81,13 +108,22 @@ class MainActivity : Activity() {
             setOnClickListener { refreshArchive() }
         })
         page.addView(TextView(this).apply {
-            text = "برای بازکردن فایل روی آن بزن؛ برای حذف، آن را نگه‌دار."
+            text = "برای بازکردن فایل روی آن بزن؛ برای حذف، آن را نگه‌دار. فایل ZIP بدون استخراج ذخیره می‌شود."
             textSize = 13f
             setPadding(0, 18, 0, 8)
         })
         archiveList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         page.addView(archiveList)
         setContentView(ScrollView(this).apply { addView(page) })
+    }
+
+    private fun updateDestinationLabel() {
+        val tree = selectedTreeUri?.let { DocumentFile.fromTreeUri(this, it) }
+        status.text = if (tree?.canWrite() == true) {
+            "محل ذخیره انتخاب‌شده: ${tree.name ?: "پوشه انتخاب‌شده"}\nفایل‌های جدید در همین پوشه ذخیره می‌شوند."
+        } else {
+            "محل ذخیره: پوشه پیش‌فرض خصوصی برنامه. برای انتخاب پوشه دلخواه، دکمه انتخاب محل ذخیره را بزن."
+        }
     }
 
     private fun receiveSharedFiles(source: Intent?) {
@@ -104,31 +140,59 @@ class MainActivity : Activity() {
                 source.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let(incoming::addAll)
             }
         }
-        if (incoming.isEmpty()) return
-        importUris(incoming)
+        if (incoming.isNotEmpty()) importUris(incoming)
     }
 
     private fun importUris(uris: List<Uri>) {
         var saved = 0
         uris.distinct().forEach { uri -> if (copyIntoArchive(uri)) saved++ }
-        status.text = "$saved فایل به آرشیو داخلی برنامه افزوده شد."
+        status.text = "$saved فایل ذخیره شد.\n" + destinationDescription()
         refreshArchive()
+    }
+
+    private fun destinationDescription(): String {
+        val tree = selectedTreeUri?.let { DocumentFile.fromTreeUri(this, it) }
+        return if (tree?.canWrite() == true) "محل ذخیره: ${tree.name}" else "محل ذخیره: پوشه خصوصی برنامه"
     }
 
     private fun copyIntoArchive(uri: Uri): Boolean {
         return try {
-            val original = displayName(uri) ?: "WhatsApp_export_${timestamp()}"
-            val destination = uniqueFile(archiveDir, sanitize(original))
-            val input = contentResolver.openInputStream(uri) ?: return false
-            input.use { source ->
-                FileOutputStream(destination).use { output -> source.copyTo(output) }
+            val original = sanitize(displayName(uri) ?: "WhatsApp_export_${timestamp()}")
+            val treeUri = selectedTreeUri
+            val tree = treeUri?.let { DocumentFile.fromTreeUri(this, it) }
+            if (tree != null && tree.canWrite()) {
+                val name = uniqueDocumentName(tree, original)
+                val mime = contentResolver.getType(uri) ?: mimeForName(name)
+                val destination = tree.createFile(mime, name) ?: return false
+                val input = contentResolver.openInputStream(uri) ?: return false
+                input.use { source ->
+                    val output = contentResolver.openOutputStream(destination.uri) ?: return false
+                    output.use { sink -> source.copyTo(sink) }
+                }
+            } else {
+                val destination = uniqueFile(archiveDir, original)
+                val input = contentResolver.openInputStream(uri) ?: return false
+                input.use { source ->
+                    FileOutputStream(destination).use { output -> source.copyTo(output) }
+                }
             }
-            // Keep ZIP archives intact. The user chooses when and where to extract them.
+            // ZIP files are deliberately kept intact. No automatic extraction.
             true
         } catch (e: Exception) {
             status.text = "خطا در ذخیره فایل: ${e.localizedMessage ?: "نامشخص"}"
             false
         }
+    }
+
+    private fun uniqueDocumentName(parent: DocumentFile, name: String): String {
+        val existing = parent.listFiles().mapNotNull { it.name }.toSet()
+        if (name !in existing) return name
+        val dot = name.lastIndexOf('.')
+        val base = if (dot > 0) name.substring(0, dot) else name
+        val ext = if (dot > 0) name.substring(dot) else ""
+        var index = 2
+        while ("${base}_$index$ext" in existing) index++
+        return "${base}_$index$ext"
     }
 
     private fun uniqueFile(parent: File, name: String): File {
@@ -148,16 +212,38 @@ class MainActivity : Activity() {
     private fun sanitize(name: String): String =
         name.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(160).ifBlank { "WhatsApp_export_${timestamp()}" }
 
+    private fun mimeForName(name: String): String {
+        val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+    }
+
     private fun displayName(uri: Uri): String? = try {
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) cursor.getString(0) else null
         }
     } catch (_: Exception) { null }
 
-    @Deprecated("Kept for compatibility with the document picker result")
+    @Deprecated("Kept for compatibility with the document and folder picker results")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_IMPORT || resultCode != RESULT_OK || data == null) return
+        if (resultCode != RESULT_OK || data == null) return
+
+        if (requestCode == REQUEST_FOLDER) {
+            val treeUri = data.data ?: return
+            val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            try {
+                contentResolver.takePersistableUriPermission(treeUri, flags)
+                prefs.edit().putString(KEY_TREE_URI, treeUri.toString()).apply()
+                updateDestinationLabel()
+                status.text = "محل ذخیره انتخاب شد.\nفایل‌های بعدی در این پوشه ذخیره می‌شوند."
+                refreshArchive()
+            } catch (e: Exception) {
+                status.text = "دسترسی پوشه ذخیره نشد: ${e.localizedMessage}"
+            }
+            return
+        }
+
+        if (requestCode != REQUEST_IMPORT) return
         val uris = mutableListOf<Uri>()
         data.data?.let(uris::add)
         data.clipData?.let { clip ->
@@ -169,28 +255,38 @@ class MainActivity : Activity() {
     private fun refreshArchive() {
         if (!::archiveList.isInitialized) return
         archiveList.removeAllViews()
-        val files = archiveDir.walkTopDown().filter { it.isFile && !it.name.startsWith(".") }
-            .toList().sortedByDescending { it.lastModified() }
+        val tree = selectedTreeUri?.let { DocumentFile.fromTreeUri(this, it) }
+        val entries = if (tree?.canRead() == true) {
+            tree.listFiles().filter { it.isFile }.map {
+                ArchiveEntry(it.name ?: "file", it.length(), document = it)
+            }.sortedByDescending { it.document?.lastModified() ?: 0L }
+        } else {
+            archiveDir.listFiles()?.filter { it.isFile }?.map {
+                ArchiveEntry(it.name, it.length(), file = it)
+            }?.sortedByDescending { it.file?.lastModified() ?: 0L } ?: emptyList()
+        }
+
         archiveList.addView(TextView(this).apply {
-            text = "مجموع فایل‌ها: ${files.size}"
+            text = "مجموع فایل‌ها: ${entries.size}"
             textSize = 18f
             setPadding(0, 20, 0, 12)
         })
-        if (files.isEmpty()) {
-            archiveList.addView(TextView(this).apply { text = "هنوز فایلی ذخیره نشده است." })
-        } else files.forEach { file ->
+        if (entries.isEmpty()) {
+            archiveList.addView(TextView(this).apply { text = "هنوز فایلی در این محل ذخیره نشده است." })
+        } else entries.forEach { entry ->
             val item = TextView(this).apply {
-                text = "${fileIcon(file)}  ${file.name}\n   ${formatSize(file.length())}"
+                text = "${fileIcon(entry.name)}  ${entry.name}\n   ${formatSize(entry.size)}"
                 textSize = 15f
                 setPadding(8, 14, 8, 14)
-                setOnClickListener { openArchiveItem(file) }
+                setOnClickListener { openArchiveItem(entry) }
                 setOnLongClickListener {
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("حذف از آرشیو")
-                        .setMessage("آیا این فایل از آرشیو برنامه حذف شود؟")
+                        .setMessage("آیا این فایل از محل آرشیو حذف شود؟")
                         .setNegativeButton("لغو", null)
                         .setPositiveButton("حذف") { _, _ ->
-                            if (file.delete()) {
+                            val deleted = entry.document?.delete() ?: entry.file?.delete() ?: false
+                            if (deleted) {
                                 Toast.makeText(this@MainActivity, "فایل حذف شد.", Toast.LENGTH_SHORT).show()
                                 refreshArchive()
                             } else Toast.makeText(this@MainActivity, "حذف فایل ممکن نشد.", Toast.LENGTH_SHORT).show()
@@ -204,7 +300,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun fileIcon(file: File): String = when (file.extension.lowercase(Locale.ROOT)) {
+    private fun fileIcon(name: String): String = when (name.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
         "jpg", "jpeg", "png", "webp", "gif" -> "🖼"
         "mp4", "3gp", "mkv", "mov" -> "🎬"
         "mp3", "m4a", "ogg", "opus", "wav", "aac" -> "🎵"
@@ -214,24 +310,30 @@ class MainActivity : Activity() {
         else -> "📁"
     }
 
-    private fun openArchiveItem(file: File) {
-        when (file.extension.lowercase(Locale.ROOT)) {
-            "txt", "text", "log" -> showTextFile(file)
-            "jpg", "jpeg", "png", "webp", "gif" -> showImageFile(file)
-            "mp4", "3gp", "mkv", "mov", "mp3", "m4a", "ogg", "opus", "wav", "aac" -> openWithOtherApp(file)
-            else -> showFileInfo(file)
+    private fun openArchiveItem(entry: ArchiveEntry) {
+        val ext = entry.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        when (ext) {
+            "txt", "text", "log" -> showTextFile(entry)
+            "jpg", "jpeg", "png", "webp", "gif" -> showImageFile(entry)
+            "mp4", "3gp", "mkv", "mov", "mp3", "m4a", "ogg", "opus", "wav", "aac", "pdf" -> openWithOtherApp(entry)
+            else -> showFileInfo(entry)
         }
     }
 
-    private fun showTextFile(file: File) {
+    private fun openInput(entry: ArchiveEntry) =
+        entry.document?.uri?.let { contentResolver.openInputStream(it) }
+            ?: entry.file?.inputStream()
+
+    private fun showTextFile(entry: ArchiveEntry) {
         try {
+            val textContent = openInput(entry)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
             val body = TextView(this).apply {
-                text = file.readText(Charsets.UTF_8)
+                text = textContent
                 textSize = 14f
                 setTextIsSelectable(true)
                 setPadding(24, 18, 24, 18)
             }
-            AlertDialog.Builder(this).setTitle(file.name)
+            AlertDialog.Builder(this).setTitle(entry.name)
                 .setView(ScrollView(this).apply { addView(body) })
                 .setPositiveButton("بستن", null).show()
         } catch (_: Exception) {
@@ -239,25 +341,33 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showImageFile(file: File) {
+    private fun showImageFile(entry: ArchiveEntry) {
         try {
+            val bitmap = openInput(entry)?.use { BitmapFactory.decodeStream(it) }
+            if (bitmap == null) {
+                showFileInfo(entry)
+                return
+            }
             val image = ImageView(this).apply {
-                setImageBitmap(BitmapFactory.decodeFile(file.absolutePath))
+                setImageBitmap(bitmap)
                 adjustViewBounds = true
                 setPadding(8, 8, 8, 8)
             }
-            AlertDialog.Builder(this).setTitle(file.name)
+            AlertDialog.Builder(this).setTitle(entry.name)
                 .setView(ScrollView(this).apply { addView(image) })
                 .setPositiveButton("بستن", null).show()
         } catch (_: Exception) {
-            openWithOtherApp(file)
+            showFileInfo(entry)
         }
     }
 
-    private fun openWithOtherApp(file: File) {
+    private fun openWithOtherApp(entry: ArchiveEntry) {
         try {
-            val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
-            val mime = when (file.extension.lowercase(Locale.ROOT)) {
+            val uri = entry.document?.uri ?: entry.file?.let {
+                FileProvider.getUriForFile(this, "${packageName}.fileprovider", it)
+            } ?: return
+            val ext = entry.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            val mime = when (ext) {
                 "mp4", "3gp", "mkv", "mov" -> "video/*"
                 "mp3", "m4a", "ogg", "opus", "wav", "aac" -> "audio/*"
                 "pdf" -> "application/pdf"
@@ -269,13 +379,13 @@ class MainActivity : Activity() {
             }
             startActivity(Intent.createChooser(view, "بازکردن فایل با"))
         } catch (_: Exception) {
-            showFileInfo(file)
+            showFileInfo(entry)
         }
     }
 
-    private fun showFileInfo(file: File) {
-        AlertDialog.Builder(this).setTitle(file.name)
-            .setMessage("نوع: ${file.extension.ifBlank { "نامشخص" }}\nحجم: ${formatSize(file.length())}\n\nاین فایل در فضای خصوصی برنامه نگهداری می‌شود.")
+    private fun showFileInfo(entry: ArchiveEntry) {
+        AlertDialog.Builder(this).setTitle(entry.name)
+            .setMessage("حجم: ${formatSize(entry.size)}\n\nفایل ZIP بدون استخراج خودکار نگهداری می‌شود.")
             .setPositiveButton("باشه", null).show()
     }
 
@@ -286,5 +396,9 @@ class MainActivity : Activity() {
         else -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
     }
 
-    companion object { private const val REQUEST_IMPORT = 41 }
+    companion object {
+        private const val REQUEST_IMPORT = 41
+        private const val REQUEST_FOLDER = 42
+        private const val KEY_TREE_URI = "archive_tree_uri"
+    }
 }
